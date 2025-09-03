@@ -11,24 +11,54 @@ import { Button, Image, Text, View, XStack } from 'tamagui'
 import { getCodeLanguageIcon } from '@/utils/icons/codeLanguage'
 
 import { markdownColors } from './MarkdownStyles'
-import { useMathEquation } from './useMathEquation'
+import { blockReg, inlineReg, useMathEquation } from './useMathEquation'
 
 // const logger = loggerService.withContext('useMarkedRenderer')
 
 class CustomTokenizer extends MarkedTokenizer {}
 
+export const splitTextByRegexAndGroup = (text: string, regex: RegExp) => {
+  let match: RegExpExecArray | null
+  let parts: { type: 'text' | 'match'; content: string }[] = []
+  let lastIndex = 0
+  // 重置 lastIndex
+  regex.lastIndex = 0
+
+  while ((match = regex.exec(text))) {
+    parts.push({
+      type: 'text',
+      content: text.slice(lastIndex, match.index)
+    })
+    lastIndex = match.index
+    parts.push({
+      type: 'match',
+      content: match[0]
+    })
+    lastIndex = match.index + match[0].length
+  }
+
+  parts.push({
+    type: 'text',
+    content: text.slice(lastIndex, text.length)
+  })
+  parts = parts.filter(item => item.content.length !== 0)
+  return parts
+}
+
+type ExtractType = { type: 'match' | 'text'; content: string }[]
+
 class CustomRenderer extends Renderer implements RendererInterface {
   private isDark: boolean
   private equationColor: string
-  private extractMathEquation: (text: string) => string | null
-  private extractBlockMathEquation: (text: string) => string | null
+  private extractMathEquation: (text: string) => ExtractType
+  private extraAllMathEquations: (text: string) => ExtractType
   private renderInlineMath: (content: string, key?: string | number) => React.JSX.Element
   private renderBlockMath: (content: string, key?: string | number) => React.JSX.Element
 
   constructor(
     isDark: boolean,
-    extractMathEquation: (text: string) => string | null,
-    extractBlockMathEquation: (text: string) => string | null,
+    extractMathEquation: (text: string) => ExtractType,
+    extraAllMathEquations: (text: string) => ExtractType,
     renderInlineMath: (content: string, key?: string | number) => React.JSX.Element,
     renderBlockMath: (content: string, key?: string | number) => React.JSX.Element
   ) {
@@ -36,7 +66,7 @@ class CustomRenderer extends Renderer implements RendererInterface {
     this.isDark = isDark
     this.equationColor = isDark ? markdownColors.dark.text : markdownColors.light.text
     this.extractMathEquation = extractMathEquation
-    this.extractBlockMathEquation = extractBlockMathEquation
+    this.extraAllMathEquations = extraAllMathEquations
     this.renderInlineMath = renderInlineMath
     this.renderBlockMath = renderBlockMath
   }
@@ -103,16 +133,17 @@ class CustomRenderer extends Renderer implements RendererInterface {
   codespan(text: string): ReactNode {
     // support katex
     const equation = this.extractMathEquation(text)
-
-    if (equation) {
-      return this.renderInlineMath(equation, this.getKey())
-    }
-
-    return (
-      <Text key={this.getKey()} color="$green100" fontFamily="monospace">
-        {text}
-      </Text>
-    )
+    return equation.map(({ type, content }) => {
+      if (type === 'text') {
+        return (
+          <Text key={this.getKey()} color="$green100" fontFamily="monospace">
+            {content}
+          </Text>
+        )
+      } else {
+        return this.renderInlineMath(content, this.getKey())
+      }
+    })
   }
 
   // Override heading rendering
@@ -144,26 +175,34 @@ class CustomRenderer extends Renderer implements RendererInterface {
     const currentColors = this.isDark ? markdownColors.dark : markdownColors.light
 
     if (typeof text === 'string') {
-      // Check for block equations first
-      const blockEquation = this.extractBlockMathEquation(text)
-
-      if (blockEquation) {
-        return this.renderBlockMath(blockEquation, this.getKey())
-      }
-
-      // Then check for inline equations
-      const equation = this.extractMathEquation(text)
-
-      if (equation) {
-        return this.renderInlineMath(equation, this.getKey())
-      }
+      const blocks = this.extraAllMathEquations(text)
+      return (
+        <View
+          style={{
+            display: 'flex',
+            flexDirection: 'row',
+            flexWrap: 'wrap',
+            alignItems: 'center'
+          }}>
+          {blocks.map(({ type, content }) => {
+            if (type === 'match') {
+              if (content.match(blockReg)) {
+                const match = content.match(blockReg)
+                return this.renderBlockMath(match?.[1] || '', this.getKey())
+              } else {
+                const match = content.match(inlineReg)
+                return this.renderInlineMath(match?.[1] || '', this.getKey())
+              }
+            } else {
+              return super.text(content, {
+                ...styles,
+                color: currentColors.text
+              })
+            }
+          })}
+        </View>
+      )
     }
-
-    // return (
-    //   <Text selectable key={this.getKey()} style={[styles, { color: currentColors.text }]}>
-    //     {text}
-    //   </Text>
-    // )
 
     return super.text(text, {
       ...styles,
@@ -237,12 +276,12 @@ class CustomRenderer extends Renderer implements RendererInterface {
  */
 export const useMarkedRenderer = (isDark: boolean) => {
   const equationColor = isDark ? markdownColors.dark.text : markdownColors.light.text
-  const { extractMathEquation, extractBlockMathEquation, renderInlineMath, renderBlockMath } =
+  const { extractMathEquation, extraAllMathEquations, renderInlineMath, renderBlockMath } =
     useMathEquation(equationColor)
 
   const renderer = useMemo(
-    () => new CustomRenderer(isDark, extractMathEquation, extractBlockMathEquation, renderInlineMath, renderBlockMath),
-    [isDark, extractMathEquation, extractBlockMathEquation, renderInlineMath, renderBlockMath]
+    () => new CustomRenderer(isDark, extractMathEquation, extraAllMathEquations, renderInlineMath, renderBlockMath),
+    [isDark, extractMathEquation, extraAllMathEquations, renderInlineMath, renderBlockMath]
   )
   const tokenizer = useMemo(() => new CustomTokenizer(), [])
 

@@ -6,7 +6,7 @@ import MathJax from 'react-native-mathjax-svg'
 export const MemoizedMathJax = memo(
   ({ content, fontSize, color }: { content: string; fontSize: number; color: string }) => {
     return (
-      <MathJax fontSize={fontSize} color={color} style={{ alignItems: 'center', justifyContent: 'center' }}>
+      <MathJax fontSize={fontSize} color={color}>
         {content}
       </MathJax>
     )
@@ -14,6 +14,40 @@ export const MemoizedMathJax = memo(
 )
 
 MemoizedMathJax.displayName = 'MemoizedMathJax'
+
+export const blockReg = /\\\[\s*([\s\S]+?)\s*\\\]|\$\$\s*([\s\S]+?)\s*\$\$/
+export const inlineReg = /\$+([^\$\n]+?)\$+|\\\((.+?)\\\)/
+
+const blockRegGlobal = new RegExp(blockReg.source, 'g')
+const inlineRegGlobal = new RegExp(inlineReg.source, 'g')
+
+export const splitTextByRegexAndGroup = (text: string, regex: RegExp) => {
+  let match: RegExpExecArray | null
+  let parts: { type: 'text' | 'match'; content: string }[] = []
+  let lastIndex = 0
+  // 重置 lastIndex
+  regex.lastIndex = 0
+
+  while ((match = regex.exec(text))) {
+    parts.push({
+      type: 'text',
+      content: text.slice(lastIndex, match.index)
+    })
+    lastIndex = match.index
+    parts.push({
+      type: 'match',
+      content: match[0]
+    })
+    lastIndex = match.index + match[0].length
+  }
+
+  parts.push({
+    type: 'text',
+    content: text.slice(lastIndex, text.length)
+  })
+  parts = parts.filter(item => item.content.length !== 0)
+  return parts
+}
 
 /**
  * Hook for math equation functionality
@@ -25,22 +59,16 @@ export const useMathEquation = (equationColor: string) => {
    * @param text - Text to check
    * @returns Matched equation content or null
    */
-  const extractMathEquation = (text: string): string | null => {
-    // Match $...$ or $$...$$ patterns
-    const dollarMatch = text.match(/\$+([^\$\n]+?)\$+/)
+  const extractMathEquation = (text: string) => {
+    return splitTextByRegexAndGroup(text, inlineRegGlobal)
+  }
 
-    if (dollarMatch?.[1]) {
-      return dollarMatch[1]
-    }
-
-    // Match \(...\) pattern
-    const parenMatch = text.match(/\\\((.+?)\\\)/)
-
-    if (parenMatch?.[1]) {
-      return parenMatch[1]
-    }
-
-    return null
+  const extraAllMathEquations = (text: string) => {
+    const blocks = extractBlockMathEquation(text)
+    return blocks.flatMap(block => {
+      if (block.type === 'match') return [block]
+      return extractMathEquation(block.content)
+    })
   }
 
   /**
@@ -48,22 +76,8 @@ export const useMathEquation = (equationColor: string) => {
    * @param text - Text to check
    * @returns Matched block equation content or null
    */
-  const extractBlockMathEquation = (text: string): string | null => {
-    // Match \[...\] pattern for block equations (including multiline)
-    const blockMatch = text.match(/\\\[\s*([\s\S]+?)\s*\\\]/)
-
-    if (blockMatch?.[1]) {
-      return blockMatch[1]
-    }
-
-    // Match $$...$$ pattern for block equations (multiline)
-    const doubleDollarMatch = text.match(/\$\$\s*([\s\S]+?)\s*\$\$/)
-
-    if (doubleDollarMatch?.[1]) {
-      return doubleDollarMatch[1]
-    }
-
-    return null
+  const extractBlockMathEquation = (text: string) => {
+    return splitTextByRegexAndGroup(text, blockRegGlobal)
   }
 
   /**
@@ -101,7 +115,7 @@ export const useMathEquation = (equationColor: string) => {
 
   return {
     extractMathEquation,
-    extractBlockMathEquation,
+    extraAllMathEquations,
     renderInlineMath,
     renderBlockMath
   }
